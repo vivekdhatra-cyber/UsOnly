@@ -1,0 +1,76 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function mine(uid) { return signedIn() && request.auth.uid == uid; }
+    function member(uid) {
+      return uid is string && uid != request.auth.uid &&
+        exists(/databases/$(database)/documents/profiles/$(uid));
+    }
+    function validHandle(handle) {
+      return handle is string && handle.matches('^[a-z0-9_]{3,24}$');
+    }
+    match /usernames/{handle} {
+      allow get: if signedIn();
+      allow create: if mine(request.resource.data.uid)
+        && request.resource.data.keys().hasOnly(['uid'])
+        && validHandle(handle)
+        && getAfter(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.username == handle;
+    }
+    match /profiles/{uid}/nicknames/{contact} {
+      allow read, delete: if mine(uid);
+      allow create, update: if mine(uid) && member(contact)
+        && request.resource.data.keys().hasOnly(['value'])
+        && request.resource.data.value is string
+        && request.resource.data.value.size() > 0
+        && request.resource.data.value.size() <= 48;
+    }
+    match /profiles/{uid} {
+      allow read: if signedIn();
+      allow create, update: if mine(uid)
+        && request.resource.data.keys().hasOnly(['peerId','name','photoURL','username'])
+        && validHandle(request.resource.data.username)
+        && (resource == null || resource.data.get('username',request.resource.data.username) == request.resource.data.username)
+        && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.username)).data.uid == uid
+        && request.resource.data.get('name','') is string
+        && request.resource.data.get('name','').size() <= 32
+        && request.resource.data.get('photoURL','') is string
+        && request.resource.data.get('photoURL','').size() <= 750000
+        && request.resource.data.get('peerId','') is string
+        && request.resource.data.get('peerId','').size() <= 128;
+    }
+    match /devices/{uid} {
+      allow delete: if mine(uid);
+      allow create, update: if mine(uid)
+        && request.resource.data.keys().hasOnly(['fcmToken'])
+        && request.resource.data.fcmToken is string
+        && request.resource.data.fcmToken.size() <= 4096;
+    }
+    match /directMessages/{id} {
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+      allow create: if signedIn() && validMessage(request.resource.data);
+      allow update: if signedIn() && resource.data.members[1] == request.auth.uid
+        && !('seenAt' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seenAt'])
+        && request.resource.data.seenAt == request.time;
+      function validMessage(d) {
+        return d.keys().hasOnly(['members','senderId','text','timestamp'])
+          && d.senderId == request.auth.uid && d.members is list && d.members.size() == 2
+          && d.members[0] == request.auth.uid && member(d.members[1])
+          && d.text is string && d.text.size() > 0 && d.text.size() <= 4000
+          && d.timestamp == request.time;
+      }
+    }
+    match /callInvites/{id} {
+      allow get: if mine(resource.data.receiverUid) || mine(resource.data.senderId);
+      allow create: if signedIn() && validCall(request.resource.data);
+      function validCall(d) {
+        return d.keys().hasOnly(['senderId','receiverUid','senderPeer','receiverPeer','video','timestamp'])
+          && mine(d.senderId) && member(d.receiverUid) && d.video is bool
+          && d.senderPeer == get(/databases/$(database)/documents/profiles/$(d.senderId)).data.peerId
+          && d.receiverPeer == get(/databases/$(database)/documents/profiles/$(d.receiverUid)).data.peerId
+          && d.timestamp == request.time;
+      }
+    }
+  }
+}
