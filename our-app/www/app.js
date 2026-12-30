@@ -1,6 +1,7 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-import { getFirestore, collection, addDoc, query, where, updateDoc, runTransaction, getDoc, deleteDoc, onSnapshot, serverTimestamp, doc, setDoc } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { initializeApp } from "./vendor.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "./vendor.js";
+import { getFirestore, collection, addDoc, query, where, updateDoc, runTransaction, getDoc, deleteDoc, onSnapshot, serverTimestamp, doc, setDoc } from "./vendor.js";
+import { Peer } from "./vendor.js";
 
 import { firebaseConfig, NOTIFY_SERVER_URL } from "./config.js";
 
@@ -105,7 +106,9 @@ async function openAccount(user, desired) {
   } catch (error) {
     if (version !== authVersion) return;
     showMode("claim");
-    loginError.textContent = error.message === "taken" ? "That username is taken. Try another." : "Could not open your profile. Check your connection and Firestore permissions, then retry.";
+    loginError.textContent = error.message === "taken" ? "That username is taken. Try another." :
+      error.code === "permission-denied" ? "You’re signed in, but the server blocked profile setup. Retry after the access rules are updated." :
+      "Could not sync your profile. Check your connection and retry.";
   } finally {
     if (version === authVersion) busy(false);
   }
@@ -132,8 +135,16 @@ byId("auth-form").onsubmit = async event => {
   } catch (error) {
     pendingName = "";
     busy(false);
-    loginError.textContent = mode === "login" ? "Check your email and password." :
-      error.code === "auth/weak-password" ? "Choose a stronger password." : "Could not register. Check your email or sign in.";
+    const errors = {
+      "auth/weak-password":"Choose a stronger password with at least six characters.",
+      "auth/invalid-email":"Enter a valid email address.",
+      "auth/operation-not-allowed":"Email registration is disabled on the server.",
+      "auth/network-request-failed":"Check your internet connection and try again.",
+      "auth/too-many-requests":"Too many attempts. Try again later.",
+      "auth/email-already-in-use":"This email is registered. Sign in to finish your profile."
+    };
+    if (error.code === "auth/email-already-in-use") showMode("login");
+    loginError.textContent = errors[error.code] || (mode === "login" ? "Check your email and password." : "Could not register. Check your email or sign in.");
   }
 };
 
@@ -163,7 +174,9 @@ onAuthStateChanged(auth, (user) => {
 
 function resetAccount() {
     finish(session);
-    unsubscribePartner?.();
+    clearLookup();
+    for (const stop of profileWatches.values()) stop();
+    profileWatches.clear();
     unsubscribeMessages?.();
     peer?.destroy();
     peer = null;
@@ -344,11 +357,11 @@ function renderPeople() {
   const list = byId("people");
   list.replaceChildren();
   const term = search.value.trim().toLowerCase();
-  const ids = [...people.keys()].filter(id => id !== currentUser.uid && people.get(id)?.username &&
+  const ids = resultId ? [resultId] : [...threads.keys()].filter(id => hasChat(id) && id !== currentUser.uid && people.get(id)?.username &&
     (label(id) + " " + handleOf(id) + " " + (people.get(id)?.name || "")).toLowerCase().includes(term));
   ids.sort((a,b) => (threads.get(b)?.at(-1)?.time || 0) - (threads.get(a)?.at(-1)?.time || 0)
     || label(a).localeCompare(label(b)));
-  status.textContent = ids.length ? "People · " + ids.length : term ? "No matches" : "No other members yet";
+  status.textContent = lookupStatus || (term ? "Press Find to look up a full @username." : ids.length ? "Chats · " + ids.length : "No chats yet. Find someone by their full @username to start.");
   for (const id of ids) {
     const row = document.createElement("button");
     row.className = "person";
@@ -372,7 +385,7 @@ function renderPeople() {
       badge.textContent = unread.get(id);
       row.append(badge);
     }
-    row.onclick = () => selectContact(id);
+    row.onclick = () => { selectContact(id); search.value = ""; clearLookup(); renderPeople(); };
     list.append(row);
   }
 }
@@ -380,6 +393,7 @@ function renderPeople() {
 function selectContact(id) {
   if (session || (id && (!people.has(id) || id === currentUser.uid))) return;
   if (partnerUid !== id) messageInput.value = "";
+  if (partnerUid && partnerUid !== id && !profileWatches.has(partnerUid) && partnerUid !== resultId) people.delete(partnerUid);
   partnerUid = id;
   unread.delete(id);
   chatScreen.classList.toggle("in-thread", !!id);
@@ -391,7 +405,11 @@ function selectContact(id) {
   renderMessages();
 }
 function renderHeader() {
-  partnerPeerId = people.get(partnerUid)?.peerId || null;
+  const connected = !!hasChat(partnerUid);
+  for (const button of [voiceCallBtn, videoCallBtn, byId("edit-nickname"), byId("attach-media")]) {
+    button.classList.toggle("hidden", !connected);
+  }
+  partnerPeerId = connected ? people.get(partnerUid)?.peerId || null : null;
   byId("contact-name").textContent = partnerUid ? label(partnerUid) : "";
   partnerStatus.textContent = partnerUid && label(partnerUid) !== handleOf(partnerUid) ? handleOf(partnerUid) : "";
   setAvatarUI(partnerAvatarImg, partnerAvatarFallback, photo(partnerUid));
@@ -505,7 +523,7 @@ function expireMedia() {
     for (const item of live) if (item.expiresAt) next = Math.min(next,item.expiresAt.toMillis());
   }
   if (next !== Infinity) expiryTimer = setTimeout(expireMedia,Math.max(1,next-Date.now()));
-  if (changed && currentUser) { renderMessages(); renderPeople(); }
+  if (changed && currentUser) { syncProfiles(); renderHeader(); renderMessages(); renderPeople(); }
 }
 
 function markVisible() {
@@ -537,7 +555,7 @@ function renderMessages() {
   for (const [id,row] of bubbles) if (!ids.has(id)) clearBubble(id,row);
   if (!bubbles.size) messagesDiv.replaceChildren();
   if (!partnerUid) return;
-  if (!history.length) messagesDiv.textContent = "Start a conversation with " + label(partnerUid);
+  if (!history.length) messagesDiv.textContent = "Send a message to " + handleOf(partnerUid) + " to start a chat. Only then will you appear in each other’s chats.";
   let scroll = !bubbles.size;
   for (const item of history) {
     const mine = item.senderId === currentUser.uid;
@@ -567,7 +585,83 @@ function renderMessages() {
   if (scroll) messagesDiv.scrollTop = messagesDiv.scrollHeight;
   checkVisible();
 }
-search.oninput = renderPeople;
+const profileWatches = new Map();
+let lookupVersion = 0, resultId = null, lookupStatus = "";
+const hasChat = id => threads.get(id)?.some(item => !item.pending && !expired(item));
+
+function clearLookup() {
+  ++lookupVersion;
+  if (resultId && resultId !== partnerUid && !profileWatches.has(resultId)) people.delete(resultId);
+  resultId = null;
+  lookupStatus = "";
+}
+function syncProfiles() {
+  const me = currentUser?.uid;
+  if (!me) return;
+  const wanted = new Set([me,...threads.keys()]);
+  for (const [id,stop] of profileWatches) {
+    if (wanted.has(id)) continue;
+    stop();
+    profileWatches.delete(id);
+    if (id !== partnerUid && id !== resultId) people.delete(id);
+  }
+  for (const id of wanted) {
+    if (profileWatches.has(id)) continue;
+    const stop = onSnapshot(doc(db,"profiles",id), snapshot => {
+      if (currentUser?.uid !== me || !profileWatches.has(id)) return;
+      const profile = snapshot.data();
+      if (!profile?.username) { people.delete(id); renderPeople(); return; }
+      people.set(id,profile);
+      if (id === me) {
+        byId("my-handle").textContent = handleOf(me);
+        if (document.activeElement !== nameField) nameField.value = profile.name || "";
+        setAvatarUI(myAvatarThumb,myAvatarFallback,photo(me));
+        setAvatarUI(profilePreviewImg,profilePreviewFallback,photo(me));
+        removeDpBtn.classList.toggle("hidden", !photo(me));
+      }
+      renderHeader();
+      renderPeople();
+    }, () => {
+      if (currentUser?.uid === me) byId("sync-error").textContent = "Could not load a chat profile.";
+    });
+    profileWatches.set(id,stop);
+  }
+}
+
+search.oninput = () => { clearLookup(); renderPeople(); };
+byId("find-user").onsubmit = async event => {
+  event.preventDefault();
+  clearLookup();
+  const handle = normalize(search.value), version = lookupVersion, me = currentUser?.uid;
+  if (!me) return;
+  if (!validHandle(handle)) {
+    lookupStatus = "Enter the full username, for example @abc122.";
+    return renderPeople();
+  }
+  lookupStatus = "Searching…";
+  renderPeople();
+  try {
+    const id = (await getDoc(doc(db,"usernames",handle))).data()?.uid;
+    if (version !== lookupVersion) return;
+    if (!id) lookupStatus = "No account found for @" + handle;
+    else if (id === me) lookupStatus = "That’s your username.";
+    else {
+      const profile = (await getDoc(doc(db,"profiles",id))).data();
+      if (version !== lookupVersion) return;
+      if (profile?.username !== handle) lookupStatus = "Account unavailable.";
+      else {
+        people.set(id,profile);
+        resultId = id;
+        lookupStatus = hasChat(id) ? "Open conversation" : "Start a conversation";
+      }
+    }
+  } catch {
+    if (version !== lookupVersion) return;
+    lookupStatus = "Search unavailable. Try again.";
+  }
+  renderPeople();
+};
+
 byId("back").onclick = () => selectContact(null);
 byId("save-name").onclick = async () => {
   const name = nameField.value.trim();
@@ -581,7 +675,7 @@ byId("save-name").onclick = async () => {
 function initChat() {
   const me = currentUser.uid;
   selectContact(null);
-  status.textContent = "Loading people…";
+  status.textContent = "Loading chats…";
   byId("sync-error").textContent = "";
   unsubscribeNames = onSnapshot(collection(db,"profiles",me,"nicknames"), snap => {
     if (currentUser?.uid !== me) return;
@@ -591,18 +685,7 @@ function initChat() {
     renderPeople();
     if (partnerUid && !threads.has(partnerUid)) renderMessages();
   }, () => byId("sync-error").textContent = "Could not load private nicknames.");
-  unsubscribePartner = onSnapshot(collection(db,"profiles"), snap => {
-    if (currentUser?.uid !== me) return;
-    people.clear();
-    snap.forEach(item => people.set(item.id, item.data()));
-    byId("my-handle").textContent = handleOf(me);
-    if (document.activeElement !== nameField) nameField.value = people.get(me)?.name || "";
-    setAvatarUI(myAvatarThumb,myAvatarFallback,photo(me));
-    setAvatarUI(profilePreviewImg,profilePreviewFallback,photo(me));
-    removeDpBtn.classList.toggle("hidden", !photo(me));
-    renderHeader();
-    renderPeople();
-  }, () => status.textContent = "Cannot load people. Check Firestore rules.");
+  syncProfiles();
   let loaded = false;
   const q = query(collection(db,"directMessages"), where("members","array-contains",me));
   unsubscribeMessages = onSnapshot(q, snap => {
@@ -631,6 +714,8 @@ function initChat() {
     }
     loaded = true;
     expireMedia();
+    syncProfiles();
+    renderHeader();
     renderPeople();
     renderMessages();
   }, () => byId("sync-error").textContent = "Cannot load messages. Check Firestore rules.");
@@ -660,7 +745,7 @@ const mute = byId("mute-btn"), camera = byId("camera-btn"), flip = byId("switch-
 const timer = byId("call-timer"), info = byId("call-avatar-wrap");
 const ringtone = new Audio("ring.wav");
 ringtone.volume = 0.55;
-let audioContext, session, unsubscribePartner, unsubscribeMessages;
+let audioContext, session, unsubscribeMessages;
 
 function unlockAudio() {
   if (!window.AudioContext) return;
@@ -687,41 +772,126 @@ function cue(...notes) {
   });
 }
 
-function initCalling() {
-  const uid = currentUser.uid;
-  setDoc(doc(db,"profiles",uid), {peerId:""}, {merge:true}).catch(console.warn);
-  if (!window.Peer) return;
-  const client = peer = new Peer();
-  client.on("open", id => {
-    if (peer === client) setDoc(doc(db,"profiles",uid), {peerId:id}, {merge:true}).catch(console.warn);
-  });
-  client.on("error", error => {
-    console.warn(error);
-    if (peer === client && session && !session.connected) finish(session, "Call unavailable");
-  });
-  client.on("call", async call => {
-    try {
-      if (!/^[A-Za-z0-9]{20}$/.test(call.metadata?.eventId)) return call.close();
-      const invite = await getDoc(doc(db,"callInvites",call.metadata.eventId));
-      const data = invite.data();
-      if (!data || session || peer !== client || data.receiverUid !== uid ||
-          data.senderPeer !== call.peer || data.receiverPeer !== client.id ||
-          people.get(data.senderId)?.peerId !== call.peer ||
-          Math.abs(Date.now()-data.timestamp.toMillis()) > 45000) return call.close();
-      const s = begin(data.video,true,data.senderId);
-      attach(s,call);
-      ring(s);
-    } catch { call.close(); }
+// PeerJS may never send a close event for an unanswered media offer.
+// The invitation is authoritative. A short data connection also reports
+// hangups to an online peer if the Firestore write is delayed or rejected.
+const terminalReasons = ["declined","cancelled","busy","ended","timeout","failed"];
+function remoteEnd(s, reason) {
+  if (session !== s || !terminalReasons.includes(reason)) return;
+  const text = {declined:"Call declined",busy:"Already in a call",cancelled:"Call cancelled",
+    timeout:"Call timed out",failed:"Call could not connect",ended:"Call ended"};
+  finish(s, null, true);
+  callNotice(text[reason]);
+}
+
+let noticeTimer;
+function callNotice(text) {
+  const notice = byId("call-notice");
+  clearTimeout(noticeTimer);
+  notice.textContent = text;
+  noticeTimer = setTimeout(() => { notice.textContent = ""; }, 3500);
+}
+
+function watchInvite(s, ref) {
+  s.invite = ref;
+  s.unwatch = onSnapshot(ref, snapshot => {
+    if (session !== s) return;
+    const data = snapshot.data();
+    if (data?.endReason) remoteEnd(s,data.endReason);
+    else if (!data && !snapshot.metadata?.fromCache) remoteEnd(s,"ended");
+  }, error => console.warn("Call status unavailable",error.code));
+}
+
+function signalEnd(ref,target,reason) {
+  updateDoc(ref,{endReason:reason,endedAt:serverTimestamp()})
+    .catch(error => console.warn("Call status write failed",error.code));
+  if (!peer?.open || !target) return;
+  try {
+    const link = peer.connect(target,{reliable:true,metadata:{endFor:ref.id}});
+    const timer = setTimeout(() => link.close(),8000);
+    link.on("open", () => link.send(reason));
+    link.on("close", () => clearTimeout(timer));
+    link.on("error", () => clearTimeout(timer));
+  } catch (error) { console.warn("Call status link failed",error); }
+}
+
+function receiveEnd(link) {
+  const s = session;
+  if (!s?.invite || s.target !== link.peer || link.metadata?.endFor !== s.invite.id) {
+    link.close();
+    return;
+  }
+  const timer = setTimeout(() => link.close(),8000);
+  link.on("close", () => clearTimeout(timer));
+  link.on("data", reason => {
+    link.close();
+    remoteEnd(s,reason);
   });
 }
 
+function initCalling() {
+  const uid = currentUser.uid;
+  if (typeof Peer === "undefined") return;
+  const client = peer = new Peer();
+  let retry;
+  function reconnect() {
+    if (peer !== client || client.destroyed || !client.disconnected) return;
+    try { client.reconnect(); } catch (error) { console.warn(error); }
+  }
+  client.on("disconnected", () => {
+    clearTimeout(retry);
+    retry = setTimeout(reconnect,2000);
+  });
+  client.on("open", id => {
+    if (peer !== client) return;
+    client.published = setDoc(doc(db,"profiles",uid), {peerId:id}, {merge:true})
+      .then(() => true, error => { console.warn(error); return false; });
+  });
+  client.on("error", error => {
+    console.warn(error);
+    if (peer === client && session && !session.connected &&
+        (error.type !== "peer-unavailable" || error.message?.includes(session.target))) {
+      finish(session, "Call unavailable");
+    }
+  });
+  client.on("connection", receiveEnd);
+  client.on("call", async call => {
+    try {
+      const id = call.metadata?.eventId;
+      if (!/^[A-Za-z0-9]{20}$/.test(id)) return call.close();
+      const ref = doc(db,"callInvites",id);
+      const data = (await getDoc(ref)).data();
+      if (!data || data.endReason || peer !== client || data.receiverUid !== uid ||
+          data.senderPeer !== call.peer || data.receiverPeer !== client.id ||
+          Math.abs(Date.now()-data.timestamp.toMillis()) > 45000) return call.close();
+      if (!hasChat(data.senderId)) {
+        signalEnd(ref,call.peer,"declined");
+        return call.close();
+      }
+      if (session) {
+        if (session.invite?.id !== id) signalEnd(ref,call.peer,"busy");
+        return call.close();
+      }
+      const sender = people.get(data.senderId) || (await getDoc(doc(db,"profiles",data.senderId))).data();
+      if (session || peer !== client || sender?.peerId !== call.peer) {
+        signalEnd(ref,call.peer,session ? "busy" : "failed");
+        return call.close();
+      }
+      people.set(data.senderId,sender);
+      const s = begin(data.video,true,data.senderId);
+      watchInvite(s,ref);
+      attach(s,call);
+      ring(s);
+    } catch (error) { console.warn(error); call.close(); }
+  });
+}
 function begin(video, incoming, contact = partnerUid) {
   byId("call-title").textContent = [...new Set([label(contact),handleOf(contact)])].join(" · ");
   setAvatarUI(callAvatarImg,callAvatarFallback,photo(contact));
   const s = session = { video, incoming, contact, target:people.get(contact)?.peerId, facing: "user" };
   callOverlay.classList.remove("hidden");
   callStatus.textContent = incoming ? (video ? "Incoming video call" : "Incoming voice call") : "Starting call…";
-  s.timeout = setTimeout(() => finish(s, "No answer"), 45000);
+  s.timeout = setTimeout(() => finish(s, "No answer", false, "timeout"), 45000);
   renderControls(s);
   return s;
 }
@@ -765,12 +935,14 @@ function renderControls(s) {
 
 function attach(s, call) {
   s.call = call;
-  call.on("close", () => finish(s));
+  call.on("close", () => finish(s, null, true));
   call.on("error", () => finish(s, "Call interrupted"));
   call.on("stream", stream => {
     if (session !== s) return;
     remoteVideo.srcObject = stream;
-    remoteVideo.play().catch(() => {});
+    remoteVideo.play().catch(() => {
+      if (session === s) byId("resume-audio").classList.remove("hidden");
+    });
     if (s.connected) return;
     s.connected = true;
     clearTimeout(s.timeout);
@@ -802,11 +974,15 @@ async function connect(s) {
       s.call.answer(stream);
     } else {
       callStatus.textContent = s.video ? "Video calling…" : "Voice calling…";
+      const client = peer;
+      if (!await client.published) return finish(s,"Could not register this device for calls.");
+      if (session !== s) return;
       const invite = await addDoc(collection(db,"callInvites"), {
         senderId:currentUser.uid, receiverUid:s.contact, senderPeer:peer.id,
         receiverPeer:s.target, video:s.video, timestamp:serverTimestamp()
       });
-      if (session !== s) return;
+      if (session !== s) return signalEnd(invite,s.target,"cancelled");
+      watchInvite(s,invite);
       attach(s, peer.call(s.target, stream, { metadata:{ eventId:invite.id } }));
       ring(s);
       sendPushNotification({type:"call", receiverUid:s.contact, eventId:invite.id});
@@ -818,7 +994,11 @@ async function connect(s) {
 }
 function startCall(video) {
   if (session) return;
-  if (!peer?.open || !partnerPeerId || !partnerUid) return alert("Waiting for your partner or network connection.");
+  if (peer?.disconnected && !peer.destroyed) {
+    try { peer.reconnect(); } catch {}
+    return callNotice("Reconnecting. Try again in a moment.");
+  }
+  if (!peer?.open || !partnerPeerId || !partnerUid) return callNotice("Both users need an active connection for calls.");
   connect(begin(video, false));
 }
 voiceCallBtn.onclick = () => startCall(false);
@@ -831,11 +1011,23 @@ acceptCallBtn.onclick = () => {
   renderControls(session);
   connect(session);
 };
-endCallBtn.onclick = () => finish(session);
+byId("resume-audio").onclick = async () => {
+  try {
+    await remoteVideo.play();
+    byId("resume-audio").classList.add("hidden");
+  } catch { callStatus.textContent = "Tap to retry audio"; }
+};
+endCallBtn.onclick = () => {
+  const s = session;
+  if (s) finish(s,null,false,s.connected ? "ended" : s.incoming ? "declined" : "cancelled");
+};
 
-function finish(s, message) {
+function finish(s, message, remote = false, reason = message ? 'failed' : 'ended') {
   if (!s || session !== s) return;
   session = null;
+  s.unwatch?.();
+  if (!remote && s.invite) signalEnd(s.invite,s.target,reason);
+  byId("resume-audio").classList.add("hidden");
   silence(s);
   clearTimeout(s.timeout);
   clearInterval(s.clock);
@@ -845,7 +1037,7 @@ function finish(s, message) {
   callOverlay.classList.add("hidden");
   checkVisible();
   cue(540, 340);
-  if (message) alert(message);
+  if (message) callNotice(message);
 }
 
 function toggleTrack(track) {

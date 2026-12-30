@@ -21,3 +21,5 @@ google-services.json
 *firebase-adminsdk*.json
 our-app/www/config.js
 release/
+
+our-app/www/vendor.js

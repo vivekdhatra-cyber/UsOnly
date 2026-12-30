@@ -6,9 +6,7 @@
   <title>UsOnly</title>
   <link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css?v=logo-2" />
-  <!-- PeerJS for Voice & Video Calls -->
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <link rel="stylesheet" href="style.css?v=102" />
 </head>
 <body>
 
@@ -22,8 +20,8 @@
       <div class="input-group">
         <input id="username" placeholder="@abc122" aria-label="Username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="25">
         <small id="handle-help">Choose a permanent username. Use 3–24 letters, numbers or underscores.</small>
-        <input type="email" id="email" placeholder="Email address" autocomplete="email" />
-        <input type="password" id="password" placeholder="Password" autocomplete="current-password" />
+        <input type="email" required id="email" placeholder="Email address" autocomplete="email" />
+        <input type="password" required id="password" placeholder="Password" autocomplete="current-password" />
       </div>
 
       <button id="login-btn" type="submit" class="primary-btn">Create account</button>
@@ -35,12 +33,15 @@
   <div id="chat-screen" class="screen hidden">
     <aside id="directory">
       <div class="directory-head"><strong class="directory-brand"><img width="36" height="36" src="logo.png" alt="">UsOnly</strong><div id="account-actions"></div></div>
-      <input id="search" type="search" placeholder="Find people" aria-label="Find people">
-      <p id="directory-status" role="status">Loading people…</p>
+      <form id="find-user" role="search">
+        <input id="search" type="search" placeholder="Search @username" aria-label="Search by username or filter chats" autocomplete="off" autocapitalize="none" spellcheck="false">
+        <button type="submit">Find</button>
+      </form>
+      <p id="directory-status" role="status">Loading chats…</p>
       <p role="alert" id="sync-error"></p><div id="people"></div>
     </aside>
     <main id="conversation">
-    <div id="welcome">Select someone to start chatting</div>
+    <div id="welcome">Open a chat or find someone by @username</div>
     <header id="thread-header" class="chat-header hidden">
       <button id="back" aria-label="Back to people">‹</button>
       <div class="header-left">
@@ -120,6 +121,7 @@
     </form>
   </dialog>
   <!-- Fullscreen Call Overlay -->
+  <div id="call-notice" role="status"></div>
   <div id="call-overlay" class="call-overlay hidden">
     <video id="remote-video" autoplay playsinline></video>
     <video id="local-video" class="mirrored" autoplay playsinline muted></video>
@@ -132,6 +134,7 @@
         </svg>
       </div>
       <h2 id="call-title">UsOnly</h2>
+      <button type="button" class="hidden text-action" id="resume-audio">Tap to play call audio</button>
       <p id="call-status">Calling...</p>
       <span id="call-timer" class="call-timer hidden">00:00</span>
     </div>
@@ -198,7 +201,7 @@
     <div class="profile-card">
       <button id="close-profile-btn" class="modal-close-btn" aria-label="Close">✕</button>
       <h3>My profile</h3><p id="my-handle"></p>
-      <p class="modal-sub">All signed-in users can see your name and photo and contact you.</p>
+      <p class="modal-sub">People who look up your @username can see your name and photo.</p>
       <input id="display-name" maxlength="32" placeholder="Display name" aria-label="Display name">
       <button id="save-name" class="text-action">Save name</button><p></p>
 
@@ -229,6 +232,6 @@
     </div>
   </div>
 
-  <script type="module" src="app.js"></script>
+  <script type="module" src="app.js?v=102"></script>
 </body>
 </html>

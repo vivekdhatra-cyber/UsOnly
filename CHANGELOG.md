@@ -1,3 +1,12 @@
+# UsOnly v1.0.2
+
+- New users start with an empty chat list. Enter a full @username and press Find, then send the first message to connect.
+- The app subscribes only to individual chat profiles. Firestore rules deny bulk directory queries.
+- Callers receive decline, cancellation and busy signals. Calling and attachments become available after the first message.
+- Bundled Firebase and PeerJS clients reduce reliance on third-party scripts at startup. Registration errors now explain how to retry.
+
+Install this Android test build over the previous version on both devices. Older clients depend on directory reads and need updating. Cloud media, push delivery and physical device calls still need end-to-end verification.
+
 # UsOnly v1.0.0
 
 First public test build for Android 8.0 and newer.

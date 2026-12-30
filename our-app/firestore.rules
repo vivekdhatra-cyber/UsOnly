@@ -26,7 +26,8 @@ service cloud.firestore {
         && request.resource.data.value.size() <= 48;
     }
     match /profiles/{uid} {
-      allow read: if signedIn();
+      allow get: if signedIn();
+      allow list: if false;
       allow create, update: if mine(uid)
         && request.resource.data.keys().hasOnly(['peerId','name','photoURL','username'])
         && validHandle(request.resource.data.username)
@@ -64,6 +65,11 @@ service cloud.firestore {
     match /callInvites/{id} {
       allow get: if mine(resource.data.receiverUid) || mine(resource.data.senderId);
       allow create: if signedIn() && validCall(request.resource.data);
+      allow update: if signedIn() && !('endedAt' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['endReason','endedAt'])
+        && request.resource.data.endedAt == request.time
+        && ((mine(resource.data.senderId) && request.resource.data.endReason in ['ended','failed','timeout','cancelled'])
+          || (mine(resource.data.receiverUid) && request.resource.data.endReason in ['ended','failed','timeout','declined','busy']));
       function validCall(d) {
         return d.keys().hasOnly(['senderId','receiverUid','senderPeer','receiverPeer','video','timestamp'])
           && mine(d.senderId) && member(d.receiverUid) && d.video is bool

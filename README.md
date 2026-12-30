@@ -4,9 +4,11 @@
 
 UsOnly is a one-to-one messaging and calling app for the web and Android. Find someone by @username, set a nickname only you can see, and switch between chat and voice or video calls.
 
-## Version 1.0.0
+## Version 1.0.2
 
-The Android download is a debug-signed test build for Android 8 or newer. Use test accounts and non-sensitive content. Signed-in members can discover one another. Messages are stored in Firestore. The app does not provide end-to-end encrypted messaging.
+[Download the Android APK](https://github.com/vivekdhatra-cyber/UsOnly/releases/download/v1.0.2/UsOnly-v1.0.2-debug.apk) · [Release notes](https://github.com/vivekdhatra-cyber/UsOnly/releases/tag/v1.0.2)
+
+The Android download is a debug-signed test build for Android 8 or newer. Use test accounts and non-sensitive content. New accounts start with an empty chat list. Search for a full @username and send the first message to start a conversation. Firestore blocks directory listings, while signed-in users can still read individual profiles by known ID. Messages are stored in Firestore. The app does not provide end-to-end encrypted messaging.
 
 - One check means sent. Two blue checks mean the message appeared in the recipient’s focused chat.
 - Calls include mute, camera switching, a timer and sound cues.
@@ -23,7 +25,7 @@ The Android download is a debug-signed test build for Android 8 or newer. Use te
    ```
 
 2. Copy `config.example.js` to `www/config.js`. Enter your Firebase web app settings and notification endpoint. Enable email/password authentication and configure Firestore using [the setup guide](our-app/MULTIUSER.md).
-3. From `our-app`, run `python -m http.server 8124 --bind 127.0.0.1 --directory www` and open http://127.0.0.1:8124. The browser needs internet access for Firebase and PeerJS.
+3. From `our-app`, run `python -m http.server 8124 --bind 127.0.0.1 --directory www` and open http://127.0.0.1:8124. The browser needs internet access for the Firebase and PeerJS services. Run `npm run bundle` to rebuild the local SDK bundle after changing SDK versions.
 4. To build Android, add your own `android/app/google-services.json` for `com.usonly.app`, run `npx cap sync android` and open `android` in Android Studio. Build the debug APK using Gradle task `:app:assembleDebug`.
 
 ## Services and testing

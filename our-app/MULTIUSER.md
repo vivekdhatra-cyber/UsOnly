@@ -1,6 +1,6 @@
 # UsOnly multi-user rollout
 
-This version supports one-to-one conversations. All signed-in accounts can find and contact each other. Profiles expose a chosen display name, photo, account ID and call routing ID. First launch opens registration. Returning users sign in with email and password. Existing accounts choose a permanent @username once before appearing in search. Handles are lowercase, 3–24 ASCII letters, digits or underscores. In a conversation, the pencil opens a private nickname editor. Clear the field to remove a nickname. Old photos and unaddressed messages are left in their original collections.
+This version supports one-to-one conversations. Members can find one another by exact username. The app loads only the current profile and existing chat partners until a search. Profiles expose a chosen display name, photo, account ID and call routing ID. First launch opens registration. Returning users sign in with email and password. Existing accounts choose a permanent @username once before appearing in search. Handles are lowercase, 3–24 ASCII letters, digits or underscores. In a conversation, the pencil opens a private nickname editor. Clear the field to remove a nickname. Old photos and unaddressed messages are left in their original collections.
 
 ## Before inviting users
 
@@ -10,7 +10,7 @@ This version supports one-to-one conversations. All signed-in accounts can find 
 4. Run `node multiuser.test.cjs` from our-app for simulated UI checks. Sync web changes with `npx cap copy android` and rebuild Android. Upgrade all clients together.
 5. Use three separate browser profiles with three test accounts. Set names using the profile icon. Send A to B and A to C messages. Verify duplicate usernames fail, and B cannot read profiles/A/nicknames/C using the actual account IDs. Check B cannot read the A/C document in the Firebase Rules Playground. Check each user can only write their own profile, no client can read devices, and forged sender IDs fail. Call A from B while A has C open. Confirm B appears on the incoming call and C stays selected after hangup. On Android verify delivery and sign-out with test devices.
 
-The desktop preview uses real Firebase by default. Do not enter private data before checking deployed rules. This build loads the entire member directory and signed-in account history. Unread counts rebuild from receipts. For a larger public launch add pagination, abuse controls, and retention limits for call invites.
+The desktop preview uses real Firebase by default. Do not enter private data before checking deployed rules. This build loads the signed-in account’s message history and subscribes to individual profiles for those conversations. Unread counts rebuild from receipts. For a larger public launch add pagination, abuse controls, and retention limits for call invites.
 
 ## One-hour media and read receipts
 

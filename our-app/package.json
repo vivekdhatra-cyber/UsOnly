@@ -1,10 +1,12 @@
 {
   "name": "our-app",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node multiuser.test.cjs && node media.test.cjs"
+    "test": "node multiuser.test.cjs && node media.test.cjs",
+    "bundle": "esbuild vendor-entry.js --bundle --format=esm --platform=browser --target=chrome90 --minify --outfile=www/vendor.js",
+    "postinstall": "npm run bundle"
   },
   "keywords": [],
   "author": "",
@@ -14,6 +16,9 @@
     "@capacitor/android": "^9.2.0",
     "@capacitor/cli": "^9.2.0",
     "@capacitor/core": "^9.2.0",
-    "@capacitor/push-notifications": "^9.0.2"
+    "@capacitor/push-notifications": "^9.0.2",
+    "esbuild": "^0.25.12",
+    "firebase": "^10.12.0",
+    "peerjs": "^1.5.4"
   }
 }
