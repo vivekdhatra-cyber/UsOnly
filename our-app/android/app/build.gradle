@@ -13,8 +13,8 @@ android {
     defaultConfig {
         applicationId "com.usonly.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 3
-        versionName "1.0.2"
+        versionCode 4
+        versionName "1.0.3"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -30,11 +30,20 @@ android {
     }
 }
 
+// Safely copy the completed debug APK to onlyus.apk without breaking Gradle's incremental cache
+tasks.register('exportOnlyUsApk', Copy) {
+    dependsOn 'packageDebug'
+    from("${buildDir}/outputs/apk/debug/app-debug.apk")
+    into("${buildDir}/outputs/apk/onlyus")
+    rename { 'onlyus.apk' }
+}
+
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation "com.google.firebase:firebase-messaging:25.0.1"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"

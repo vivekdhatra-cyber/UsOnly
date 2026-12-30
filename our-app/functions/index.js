@@ -8,7 +8,7 @@ const {getStorage} = require("firebase-admin/storage");
 initializeApp();
 const bucketName = defineString("CHAT_MEDIA_BUCKET");
 const db = getFirestore();
-const HOUR = 3600000;
+const VIDEO_TTL = 15 * 60 * 1000; // 15 minutes server retention for uploaded videos/media
 const messages = db.collection("directMessages");
 const jobs = db.collection("mediaExpiry");
 const bucket = () => getStorage().bucket(bucketName.value());
@@ -63,7 +63,7 @@ exports.chatMedia = onRequest({cors:true, memory:"512MiB", concurrency:3, maxIns
   // Queue orphan cleanup before writing any bytes, including interrupted uploads.
   await job.create({due:Timestamp.fromMillis(Date.now()+300000)});
   await object(ref.id).save(bytes,{resumable:false,metadata:{contentType:type,cacheControl:"private, no-store"}});
-  const now = Date.now(), expiresAt = Timestamp.fromMillis(now+HOUR);
+  const now = Date.now(), expiresAt = Timestamp.fromMillis(now+VIDEO_TTL);
   const batch = db.batch();
   batch.update(job,{due:expiresAt});
   batch.create(ref,{senderId:uid,members:[uid,recipient],mediaType:type,expiresAt,
